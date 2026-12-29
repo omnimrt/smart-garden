@@ -1,21 +1,15 @@
 import network
 import time
+
 from secrets import WIFI_SSID, WIFI_PASSWORD
+from wifi import connect_wifi
 
 wlan = network.WLAN(network.STA_IF)
-wlan.active(True)
 
-print("Connecting to Wi-Fi:", WIFI_SSID)
-wlan.connect(WIFI_SSID, WIFI_PASSWORD)
+print("Smart Garden Wi-Fi monitor started")
 
-for attempt in range(15):
-    if wlan.isconnected():
-        break
-    print("Waiting for Wi-Fi...", attempt + 1)
-    time.sleep(1)
+while True:
+    if not wlan.isconnected():
+        connect_wifi(wlan, WIFI_SSID, WIFI_PASSWORD)
 
-if wlan.isconnected():
-    print("Wi-Fi connected!")
-    print("Network configuration:", wlan.ifconfig())
-else:
-    print("Wi-Fi connection failed")
+    time.sleep(5)

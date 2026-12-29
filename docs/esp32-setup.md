@@ -109,3 +109,15 @@ The requirements' 60-minute sampling and 90-minute stale thresholds remain provi
 - Physical wiring, ADC stability, authenticated ingestion,
   failure recovery and the 24-hour acceptance test remain pending.
 - GardenPi remains disconnected during this verification.
+
+## Verification Record — 2026-12-29 (Wi-Fi Reliability)
+
+- Reusable Wi-Fi connection module implemented in esp32/wifi.py.
+- Startup firmware supports periodic connectivity checks.
+- Four automated Wi-Fi unit tests passed.
+- Physical reconnection verified after disabling the ESP32
+  Wi-Fi interface and confirming the disconnected state.
+- Updated startup script deployed successfully.
+- Soft reboot and connected Wi-Fi state verified on the board.
+- Existing private configuration preserved.
+- Unattended recovery during an actual outage remains pending.
