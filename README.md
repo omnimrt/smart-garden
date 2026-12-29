@@ -22,11 +22,17 @@ Beyond gardening, Smart Garden serves as a production-style engineering laborato
 - Automatic timer recovery successfully verified after reboot.
 - Git repositories established on Raspberry Pi and Mac, with source code published to GitHub.
 
-The v0.2 FastAPI backend foundation is complete ([SG-12](https://martinmyhalyna.atlassian.net/browse/SG-12)). The repository also implements PostgreSQL persistence, migrations, and measurement ingestion/retrieval from the v0.3 database foundation ([SG-18](https://martinmyhalyna.atlassian.net/browse/SG-18)).
+The v0.2 FastAPI backend foundation (SG-12) and the v0.3
+PostgreSQL database foundation (SG-18) are complete.
 
-Physical sensor integration and unattended ESP32 reporting remain pending. Earlier user-reported ESP32 Wi-Fi and HTTP `/health` success was against the Mac, not proof of GardenPi measurement ingestion. See the [ESP32 setup and verification guide](docs/esp32-setup.md).
+A first ESP32-to-API measurement submission and retrieval
+was reported during prototype testing. The board firmware
+has since been recovered and reconciled with the repository.
 
-v0.3 engineering is underway, while its Jira epic [SG-15](https://martinmyhalyna.atlassian.net/browse/SG-15) remains **To Do** as checked on 2026-11-15 (Europe/Prague). [SG-19](https://martinmyhalyna.atlassian.net/browse/SG-19), the first ESP32 integration story, is **In Progress**. Simulated ingestion alone will not complete the epic.
+Reliable physical sensor integration and unattended ESP32
+reporting remain pending. SG-15 and SG-19 are In Progress.
+
+See the [ESP32 setup and verification guide](docs/esp32-setup.md).
 
 ## Technology Stack
 
@@ -51,9 +57,10 @@ v0.3 engineering is underway, while its Jira epic [SG-15](https://martinmyhalyna
 - Microcontrollers: ESP32
 - Sensors: Capacitive soil moisture sensors, BH1750, BME280
 - Hardware interfaces: I²C, SPI, ADC (MCP3008), CD74HC4067 multiplexer
-- IoT communication: MQTT deferred; HTTP REST is selected for initial ingestion
+- IoT communication: HTTP REST/JSON (ADR-0001); MQTT deferred
 - Firmware integration: authenticated ESP32 ingestion, retries and recovery
-- Frontend: Web dashboard (framework TBD)
+- Backend extensions: additional sensor metrics, calibration and per-pot settings
+- Frontend: Web dashboard served by FastAPI (separate frontend deferred)
 - Data visualization: Sensor readings, historical trends and alerts
 - Containerization: Docker
 - Deployment: systemd services, automated deployment and rollback procedures
@@ -75,8 +82,8 @@ Smart Garden includes a Python-based REST API built with FastAPI.
 | ------ | ------------- | ------------------------------------------------------- |
 | GET    | `/health`     | Checks API responsiveness, not database availability     |
 | GET    | `/api/system` | Returns the latest recorded Raspberry Pi system metrics |
-| GET    | `/api/garden/measurements` | Retrieves stored measurements for a required `sensor_id` |
-| POST   | `/api/garden/measurements` | Validates and persists a measurement using `X-API-Key` |
+| GET | `/api/garden/measurements` | Retrieves stored measurements for a required `sensor_id` |
+| POST | `/api/garden/measurements` | Authenticated, idempotent soil-moisture ingestion using `X-API-Key` |
 
 Example response:
 
@@ -175,17 +182,31 @@ The editable Enterprise Architect model is available at
 
 ## Development Roadmap
 
-| Version | Objective                                                                   | Status      |
-| ------- | --------------------------------------------------------------------------- | ----------- |
-| v0.0    | Raspberry Pi setup, SSH access, CPU monitoring and systemd automation       | Complete    |
-| v0.1    | Git, GitHub, requirements, architecture, BPMN/UML, Jira, pytest and CI      | Complete    |
-| v0.2    | FastAPI backend, REST endpoints, CPU monitoring integration and API testing | Complete (SG-12 Done) |
-| v0.3    | Database integration, ESP32 connectivity and environmental sensors          | Engineering ongoing; SG-15 To Do |
-| v0.4    | Web dashboard, visualization and garden automation                          | Planned     |
-| v0.5    | Security hardening, threat modeling, deployment and operational reliability | Future      |
-| v0.6+   | Advanced analytics, AI/ML and intelligent garden management                 | Future      |
+Status reflects the Jira epic state and repository evidence, not the existence of a formal GitHub release. The v0.3 backend foundation is complete, but the sensor integration epic remains open.
 
-Project tasks and acceptance criteria are managed through Jira; technical documentation and source code are maintained in GitHub.
+| Version | Outcome | Status |
+| --- | --- | --- |
+| v0.0 | Raspberry Pi setup, SSH access, CPU monitoring and systemd automation | Complete |
+| v0.1 | Engineering foundation: Git, requirements, architecture, process models, Jira and CI (SG-1) | Complete |
+| v0.2 | FastAPI backend, system monitoring REST API and Raspberry Pi deployment (SG-12) | Complete |
+| v0.3 | Database and sensor integration: one reproducible, reliable ESP32 soil-moisture node (SG-15) | In progress |
+| v0.4 | Monitoring dashboard: per-pot current and historical moisture, thresholds and stale-data status (SG-20) | To Do — Q1 2027 |
+| v0.5 | Multi-sensor scaling, light measurement, security hardening and operational reliability (SG-21) | To Do — Q2 2027 |
+| v1.0 | Monitoring MVP: nine monitored pots, ambient light, stable deployment and documentation (SG-22) | To Do — Q2 2027 |
+| After v1.0 | Intelligent monitoring, notifications, safe irrigation/lighting automation and, when sufficient data exists, predictive analytics | Future — not committed |
+
+### Release gates
+
+- **v0.3:** SG-16 (data architecture) and SG-18 (persistence foundation) are complete. Finish SG-19 by version-controlling the firmware without secrets; demonstrating repeatable readings from one sensor; validating the documented HTTP contract, unique measurement identifiers and bounded retry behavior; and proving unattended collection for at least 24 hours without the Mac. Compare expected samples with stored observations, resolve unexplained gaps or duplicates, and test restart and connectivity recovery separately. Restore and verify the Raspberry Pi deployment before closing the epic.
+- **v0.4:** Deliver FR-001 for the pilot pot, including a configurable threshold based on calibration, latest measurement, historical readings and explicit unavailable/stale states. Validate against real data, while allowing development with labelled simulated data. The initial cadence is 60 minutes and the provisional stale threshold is 90 minutes.
+- **v0.5:** Demonstrate two independent moisture channels before expanding to nine; integrate ambient light measurement via the BH1750 and extend backend metric validation; verify sensor failure isolation and persistent diagnostic logging (NFR-001/002). Review credential scope, network exposure, deployment and recovery before whole-garden operation.
+- **v1.0:** All nine pots and ambient light are monitored at the configured cadence. Complete a 72-hour unattended baseline run; compare expected samples with stored observations, resolve unexplained gaps or duplicates, and retain evidence. Separately verify restart/recovery and fault isolation, and demonstrate the dashboard with real data. Documentation enables reproducible installation and operation; publish a versioned release.
+
+The MVP is a **monitoring** system that supports manual watering decisions. Automated watering and lighting control, push notifications, a separate mobile application, camera-based plant analysis, MQTT migration, and AI/ML are out of MVP scope. Automation requires separate safety requirements and validation; predictive models require useful historical data and a measurable improvement over simple rules.
+
+Target quarters are planning estimates, not commitments. Hardware readiness, the one-node pilot, and acceptance evidence determine progression. No formal release is declared complete solely because its code has merged.
+
+Project tasks and acceptance criteria are managed through Jira, while technical documentation and source code are maintained in GitHub. See [requirements](docs/requirements.md), [sensor architecture](docs/architecture/sensor-architecture.md), [container architecture](docs/architecture/container-diagram.md) and [deployment](docs/deployment.md).
 
 ## Engineering Documentation
 
