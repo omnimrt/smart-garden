@@ -14,20 +14,25 @@
 
 ## 1. Application installation
 
-Deploy a reviewed Git revision or branch. Do not automatically pull `main` when deploying an unmerged feature branch.
+Deploy an explicitly reviewed release commit. Record the currently deployed revision and confirm the working tree is clean before switching; preserve local changes and private configuration if it is not clean. A release revision must be selected during deployment review, not inferred from a historical feature branch.
+
+The commands below are a deployment procedure, not changes performed during the 2026-11-15 documentation alignment.
 
 ```bash
 cd ~/gardenpi
 
+git status --short
+git rev-parse HEAD
+# Record the previous revision privately for rollback.
 git fetch origin
-git switch feature/SG-18-postgresql-foundation
-git pull --ff-only
+# Replace REVIEWED_RELEASE_COMMIT with the approved full commit hash.
+git switch --detach REVIEWED_RELEASE_COMMIT
 
 python3 -m venv .venv
 .venv/bin/python -m pip install -r requirements.txt
 ```
 
-For future deployments, replace the feature branch with the approved release branch or revision.
+Do not execute the placeholder literally. Confirm the selected revision includes the required migrations and reviewed application changes before continuing.
 
 ## 2. PostgreSQL installation
 
@@ -170,7 +175,7 @@ Available endpoints:
 - `GET /api/garden/measurements`
 - `POST /api/garden/measurements`
 
-POST measurement ingestion requires the `X-API-Key` header.
+POST measurement ingestion requires `X-API-Key`, checked against one shared `SENSOR_API_KEY`. This key is not bound to an individual `device_id`; the registered device/sensor association is checked separately. GET measurements currently has no API-key dependency, requires `sensor_id`, defaults to `limit=10`, and accepts limits 1–100.
 
 Expected POST behavior:
 
@@ -189,6 +194,20 @@ For new measurements, the configured metric/unit combination is `soil_moisture` 
 The API must use `garden_app`, not `garden_owner`.
 
 The `/health` endpoint verifies API responsiveness, not database connectivity. Database-backed endpoints require separate verification.
+
+### Proposed trusted-LAN access for ESP32 (not applied)
+
+The existing localhost binding prevents direct Wi-Fi access from an ESP32. Do not change the service bind address, firewall, router, database listener or access rules as part of inspection. The [sensor architecture](architecture/sensor-architecture.md) requires a separate network security review before exposure.
+
+Before any approved LAN deployment:
+
+1. Review the trusted network, intended device access, shared-key limitation, unauthenticated GET route and plaintext HTTP credential exposure. Decide the permitted ingress address/port and restrictions; exclude public internet exposure and router port forwarding. Use TLS or equivalent protected transport on untrusted networks.
+2. Record the current application revision, service configuration, bind address and access rules privately. Prepare the previous service configuration and known compatible revision for rollback. Verify a database backup and migration compatibility separately.
+3. Approve a narrowly restricted LAN interface or reverse-proxy design. Keep PostgreSQL local. Explicitly review any API documentation routes and GET data made reachable by that design.
+4. After a separately authorized deployment, check API responsiveness, reject a missing/invalid ingestion key, then use dedicated test identities to POST and retrieve the exact observation from PostgreSQL. Verify identical retry and conflict behavior, one stored row, recovery after device/service restart and operation with the Mac disconnected. See [ESP32 setup](esp32-setup.md).
+5. Verify that disallowed hosts cannot reach the ingress and that database access has not expanded. Record evidence without keys, private configuration or raw credential-bearing logs.
+
+If verification fails, restore the recorded service/bind configuration and access rules, restart the affected service, and verify the original localhost-only behavior. If an application rollback is also needed, use the recorded compatible revision. Preserve `.env`, CSV and database contents. Git rollback does not undo schema changes; do not automatically downgrade migrations or restore the live database.
 
 ## 8. Backup
 
@@ -303,7 +322,7 @@ Schema downgrades and database restores must be planned separately from Git roll
 
 - FastAPI binds to `127.0.0.1`.
 - PostgreSQL is intended for local connections.
-- API ingestion requires a secret API key.
+- POST ingestion requires a shared secret API key; per-device credential binding is unresolved. Measurement GET has no API-key dependency.
 - The application database role does not own the tables.
 - Historical measurements cannot be updated or deleted by `garden_app`.
 - Database backups are manual; scheduled backups and off-device retention are not yet configured.

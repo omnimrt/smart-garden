@@ -2,7 +2,10 @@
 
 **Version:** v0.3
 **Jira:** SG-16
-**Status:** Draft
+**Status:** Architecture defined (SG-16 Done); backend foundation implemented (SG-18 Done); ESP32 integration pending (SG-19 In Progress).
+**Alignment checked:** 2026-11-15 (Europe/Prague), repository revision `63cc092`.
+
+This document separates implemented backend behavior from target firmware and security behavior. See [ESP32 setup](../esp32-setup.md) for the evidence record and deployment prerequisites.
 
 ## 1. Objective
 
@@ -28,12 +31,12 @@ moisture sensor connected to an ESP32 DevKitC.
 
 **Selected protocol:** HTTP/JSON over Wi-Fi.
 
-Initial data flow:
+Target end-to-end data flow (physical sensor/ESP32 delivery is not yet verified):
 
 1. The moisture sensor produces an analog signal.
 2. ESP32 converts the signal into a raw ADC reading.
 3. ESP32 sends an HTTP POST request to FastAPI.
-4. FastAPI authenticates the device and validates the payload.
+4. FastAPI checks the shared ingestion key and validates the payload and declared device/sensor association. Credential-to-device binding is a future security requirement.
 5. FastAPI resolves the sensor's current pot assignment.
 6. PostgreSQL persists the measurement.
 7. FastAPI acknowledges successful storage.
@@ -46,9 +49,9 @@ MQTT and wired communication remain possible future alternatives.
 ### Measurement Frequency
 
 The initial target is approximately one measurement per hour,
-consistent with ADR-0001.
+consistent with [ADR-0001](adr/0001-http-rest-for-sensor-ingestion.md).
 
-The interval must be configurable in ESP32 firmware.
+The interval must be configurable in the target ESP32 firmware; this behavior is not implemented in the repository heartbeat script. The 60-minute reporting and 90-minute stale thresholds in [requirements](../requirements.md) remain provisional.
 
 The final interval will be determined through sensor testing,
 measurement stability and practical monitoring requirements.
@@ -113,19 +116,19 @@ The initial schema contains four entities:
 - Each measurement preserves the identity of the submitting device.
 - Historical device and pot associations must remain unchanged after sensor reassignment.
 - Identical retries must be evaluated against the original stored measurement, not only the sensor's current assignment.
-- Device authentication and authorization are required before acknowledging historical retries.
+- The shared API key is checked before acknowledging historical retries. Identical retries are compared with the original stored device/sensor identities. Per-device credential authentication and authorization remain unresolved.
 
 ## 7. REST API Contracts
 
 ### POST /api/garden/measurements
 
-Receives a measurement from an authenticated ESP32 device.
+Implemented backend: receives a measurement from a caller holding the shared ingestion key. The caller supplies device and sensor identities; the key is not bound to either identity.
 
 Example request:
 
 ```json
 {
-  "measurement_id": "esp32-01-000001",
+  "measurement_id": "example-observation-8bd9a801-a122-47cc-8f27-76c45ba10ab3",
   "device_id": "esp32-01",
   "sensor_id": "soil-01",
   "metric": "soil_moisture",
@@ -134,46 +137,57 @@ Example request:
 }
 ```
 
-The API will:
+All six payload fields are required. Generate a fresh ID for each observation, including across restarts; keep that ID and the entire payload unchanged for delivery retries. The example is illustrative, not a firmware ID-generation implementation.
 
-1. Authenticate the device.
-2. Validate the payload and supported metric/unit combination.
-3. Verify that the sensor belongs to the authenticated device.
-4. Resolve the sensor's current pot assignment.
-5. Record the server-side timestamp.
-6. Persist the measurement transactionally in PostgreSQL.
-7. Return HTTP 201 after successful insertion.
+The implemented API:
+
+1. Checks `X-API-Key` against the single configured `SENSOR_API_KEY`.
+2. Validates the payload. For new observations, checks the supported `soil_moisture` / `adc_raw` combination.
+3. For new observations, verifies that the registered sensor belongs to the payload's declared device and matches the metric. This is an association check, not proof that the credential belongs to that device.
+4. Resolves the sensor's current pot assignment for a new observation.
+5. Records the server-side timestamp for a new observation.
+6. Persists a new observation transactionally in PostgreSQL.
+7. Returns HTTP 201 with `status: created` after successful insertion and commit. An identical historical retry returns HTTP 200 with `status: existing`; conflicting reuse returns HTTP 409. Retry comparison uses the original stored observation before current-association checks for new observations.
 
 Example response:
 
 ```json
 {
   "id": 1042,
-  "status": "stored",
+  "status": "created",
   "recorded_at": "2026-11-04T10:30:00Z"
 }
 ```
 
 ### GET /api/garden/measurements
 
-Retrieves stored measurements, ordered newest first.
+Implemented backend: retrieves stored measurements, ordered by `recorded_at` descending, then internal ID descending. `sensor_id` is required and non-empty. `limit` defaults to 10 and must be between 1 and 100; invalid query parameters return HTTP 422. An unknown sensor returns an empty list.
+
+GET currently has no API-key dependency. It returns `measurement_id`, `sensor_id`, `metric`, `value`, `unit`, and `recorded_at`; internal device/pot associations are not exposed in this response.
 
 Example:
 
 `GET /api/garden/measurements?sensor_id=soil-01&limit=10`
-
-The default and maximum result limits will be defined
-during implementation.
 
 Historical records retain the pot association captured
 when the measurement was stored.
 
 ## 8. Authentication and Network Security
 
-- Each ESP32 device uses a unique API key.
+### Implemented backend
+
+- POST compares `X-API-Key` with a single shared `SENSOR_API_KEY`.
+- The payload's device/sensor association is checked separately for new readings.
+- Any holder of the shared key can claim a registered association; the implementation does not authenticate an individual device or bind a key to `device_id`.
+- GET measurements currently has no API-key check.
+- The tracked GardenPi service binds to `127.0.0.1`; it is not directly reachable by an ESP32 on Wi-Fi.
+
+### Target security requirements (not yet implemented or verified)
+
+- Each ESP32 should use a unique credential, bound server-side to its allowed device identity. This remains an unresolved implementation gap.
 - API keys are supplied in an HTTP request header.
 - Credentials are never committed to Git.
-- Ingestion is restricted to the trusted local network.
+- Any future LAN ingress must be restricted to the trusted local network; this is a deployment requirement, not a verified active access rule.
 - Device identity must be verified against its credential.
 - TLS or an equivalent protected transport is required
   before communicating over untrusted networks.
@@ -182,18 +196,25 @@ when the measurement was stored.
 
 ## 9. Reliability and Failure Handling
 
+### Target ESP32 behavior (pending implementation)
+
 - ESP32 uses bounded retries for temporary failures.
 - Pending readings may be held in a limited RAM queue.
 - RAM buffering does not survive device power loss.
 - Retries reuse the original measurement_id.
+- Persistent buffering and guaranteed delivery are deferred.
+
+### Implemented backend behavior
+
 - PostgreSQL enforces measurement identifier uniqueness.
 - Identical duplicate requests are acknowledged without
   creating another database record.
 - Conflicting payloads using an existing measurement_id
   are rejected with HTTP 409.
 - Invalid requests are rejected without persistence.
-- Temporary database outages return HTTP 503.
-- Persistent buffering and guaranteed delivery are deferred.
+- SQLAlchemy failures caught during POST ingestion return HTTP 503.
+
+The POST handler maps SQLAlchemy ingestion failures to HTTP 503. GET has no equivalent database-error mapping, so do not assume all database-backed requests return 503. `/health` checks API responsiveness only.
 
 ## 10. HTTP Response Codes
 
@@ -201,9 +222,9 @@ when the measurement was stored.
 | ------ | -------------------------------------------- |
 | 201    | Measurement successfully created             |
 | 200    | Existing identical measurement acknowledged  |
-| 400    | Unsupported metric/unit combination          |
-| 401    | Missing or invalid device credentials        |
+| 400    | Unsupported metric/unit or invalid device/sensor association |
+| 401    | Missing or invalid shared ingestion key      |
 | 409    | Conflicting duplicate measurement identifier |
 | 422    | Invalid request structure or field values    |
-| 503    | Database temporarily unavailable             |
+| 503    | SQLAlchemy failure during POST ingestion     |
 | 500    | Unexpected internal server error             |
